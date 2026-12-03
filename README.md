@@ -1,16 +1,15 @@
 # KTHD backend
 
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
-calls are specified in [CONTRACT.md](CONTRACT.md). So far `POST /decision`,
-`POST /reward`, `POST /consent` and `POST /error` are built; `/bandit/sync`
-and `/participant/delete` are still to come.
+calls are specified in [CONTRACT.md](CONTRACT.md). Everything except
+`POST /bandit/sync` is built.
 
 ## Run locally
 
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 54 tests
+python -m unittest discover tests   # 61 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -120,6 +119,15 @@ Saves the consent in `consent_records` with the server's `received_at`.
 get `400` and nothing is saved. If the device has already consented, the new
 consent isn't saved: it's logged to `error_reports` (with `"source": "server"`)
 and still gets `200`.
+
+### `POST /participant/delete`
+Deletes everything stored for the device in one transaction: consent records,
+observations, the participant's bandit, and error reports whose `device_id`
+is that device (or that mention the ID anywhere, for bodies that aren't valid
+JSON). Rewards already applied to the global bandit stay in it. Returns `200`
+even if there was nothing to delete. A later `/consent` starts fresh.
+Downloaded backups (`/admin/backup`) aren't touched; delete the participant
+from those copies yourself if the study's deletion policy requires it.
 
 ### `Idempotency-Key`
 Requests with a key already seen get the original response back and aren't
