@@ -1,8 +1,8 @@
 # KTHD backend
 
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
-calls are specified in [CONTRACT.md](CONTRACT.md). So far only `POST /error`
-is built; `/context`, `/consent`, `/reward` and `/participant/delete` are
+calls are specified in [CONTRACT.md](CONTRACT.md). So far `POST /consent` and
+`POST /error` are built; `/context`, `/reward` and `/participant/delete` are
 tracked in the GitHub issues.
 
 ## Run locally
@@ -10,7 +10,7 @@ tracked in the GitHub issues.
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 7 tests
+python -m unittest discover tests   # 22 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -96,6 +96,20 @@ API key set.
 ## API
 
 See [CONTRACT.md](CONTRACT.md) for request and response details.
+
+### `POST /consent`
+Saves the consent in `consent_records` with the server's `received_at`.
+`consent_time_utc` must include a timezone and is stored in UTC. Bad requests
+get `400` and nothing is saved. If the device has already consented, the new
+consent isn't saved: it's logged to `error_reports` (with `"source": "server"`)
+and still gets `200`.
+
+### `Idempotency-Key`
+Requests with a key already seen get the original response back and aren't
+processed again. Keys and their responses are kept in `idempotency_keys`.
+Only successful responses are stored, so a request that failed can be retried
+with the same key. New endpoints get this by adding `@idempotent` and not
+calling `commit()` themselves.
 
 ### `POST /error`
 The app reports failed requests here. The raw body is saved to the
