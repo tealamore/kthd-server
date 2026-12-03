@@ -5,26 +5,36 @@ import io
 import json
 import logging
 import os
+import random
 import sqlite3
 import tempfile
 
 from flask import Flask, jsonify, make_response, request, send_file
 from pydantic import ValidationError
 
-from .db import close_db, get_db, init_db, now_utc
-from .schemas import ConsentIn
+from . import bandit, bandit_store
+from .bandit import Policy
+from .db import close_db, connect, get_db, init_db, now_utc
+from .schemas import ConsentIn, DecisionIn
 
 log = logging.getLogger(__name__)
 
 
 def create_app(database_path: str | None = None, api_key: str | None = None,
-               admin_key: str | None = None) -> Flask:
+               admin_key: str | None = None, policy: Policy | None = None) -> Flask:
     app = Flask(__name__)
     app.config["DATABASE_PATH"] = database_path or os.environ.get("DATABASE_PATH", "data/jitai.db")
     app.config["API_KEY"] = api_key if api_key is not None else os.environ.get("JITAI_API_KEY", "")
     app.config["ADMIN_KEY"] = admin_key if admin_key is not None else os.environ.get("ADMIN_KEY", "")
 
     init_db(app.config["DATABASE_PATH"])
+    app.config["POLICY"] = policy or bandit_store.configured_policy()
+    conn = connect(app.config["DATABASE_PATH"])
+    try:
+        bandit_store.setup(conn, app.config["POLICY"])
+    finally:
+        conn.close()
+    rng = random.SystemRandom()
     app.teardown_appcontext(close_db)
 
     # ---------- helpers ----------
@@ -161,6 +171,65 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
                 "request_body": request.get_data(as_text=True),
             }))
         return jsonify({"success": True}), 200
+
+    @app.post("/decision")
+    def post_decision():
+        body, err = parse(DecisionIn)
+        if err:
+            return err
+        db = get_db()
+        if stored := stored_decision(db, body.context_id):
+            return stored  # defensive: the phone never resends a /decision
+
+        policy = app.config["POLICY"]
+        global_ = bandit_store.get_bandit(db, policy, bandit_store.GLOBAL)
+        participant = bandit_store.get_bandit(db, policy, body.device_id)
+        s = bandit.encode(policy, body.app_type, body.focused_task)
+        probability = bandit.probability(policy, s, global_, participant)
+        notify = rng.random() < probability
+
+        # Log the decision before answering, so the phone never acts on one we didn't record.
+        try:
+            db.execute(
+                """INSERT INTO observations
+                   (context_id, device_id, task_id, timestamp, app_type, continuous_duration,
+                    focused_task, switch_count, source, notify, probability, policy_version,
+                    global_version, participant_version, backend_decision_delivered,
+                    decision_received_at, decision_endpoint)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'backend', ?, ?, ?, ?, ?, 1, ?, '/decision')""",
+                (body.context_id, body.device_id, body.task_id, body.timestamp, body.app_type,
+                 body.continuous_duration, int(body.focused_task), body.switch_count, int(notify),
+                 probability, policy.version, global_.version,
+                 participant.version if participant else None, now_utc()),
+            )
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()  # the same context_id arrived twice at once; answer like the first
+            if stored := stored_decision(db, body.context_id):
+                return stored
+            raise
+        return jsonify({
+            "notify": notify,
+            "probability": probability,
+            "global_version": global_.version,
+            "participant_version": participant.version if participant else None,
+            "policy_version": policy.version,
+        }), 200
+
+    def stored_decision(db, context_id: str):
+        row = db.execute(
+            """SELECT notify, probability, global_version, participant_version, policy_version
+               FROM observations WHERE context_id = ?""", (context_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return jsonify({
+            "notify": bool(row["notify"]),
+            "probability": row["probability"],
+            "global_version": row["global_version"],
+            "participant_version": row["participant_version"],
+            "policy_version": row["policy_version"],
+        }), 200
 
     @app.post("/error")
     def post_error():

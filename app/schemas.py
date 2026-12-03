@@ -22,3 +22,14 @@ class ConsentIn(_Base):
     device_id: DeviceId
     consented: bool
     consent_time_utc: UtcDatetime
+
+
+class DecisionIn(_Base):
+    context_id: Annotated[str, Field(min_length=1, max_length=128)]
+    task_id: int
+    device_id: DeviceId
+    app_type: Annotated[str, Field(max_length=128)]  # unknown values encode as all zeros
+    continuous_duration: Annotated[int, Field(ge=0)]
+    focused_task: bool
+    switch_count: Annotated[int, Field(ge=0)]
+    timestamp: Annotated[int, Field(ge=0)]          # epoch milliseconds

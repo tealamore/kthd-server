@@ -29,6 +29,61 @@ CREATE INDEX IF NOT EXISTS idx_consent_records_device ON consent_records(device_
 CREATE UNIQUE INDEX IF NOT EXISTS idx_consent_records_one_consent
     ON consent_records(device_id) WHERE consented = 1;
 
+-- Bandit policy settings, one row per policy_version (app/policy.py).
+CREATE TABLE IF NOT EXISTS policies (
+    policy_version INTEGER PRIMARY KEY,
+    config         TEXT NOT NULL,           -- JSON
+    created_at     TEXT NOT NULL
+);
+
+-- Current bandits: the global one (device_id = '') and one per participant.
+CREATE TABLE IF NOT EXISTS bandits (
+    device_id      TEXT PRIMARY KEY,        -- '' for the global bandit
+    policy_version INTEGER NOT NULL REFERENCES policies(policy_version),
+    version        INTEGER NOT NULL,        -- increases on every update
+    precision      TEXT NOT NULL,           -- JSON, p rows of p numbers (Lambda)
+    eta            TEXT NOT NULL,           -- JSON, p numbers (Lambda * mu)
+    updated_at     TEXT NOT NULL
+);
+
+-- The study log (CONTRACT.md, Study Log): one row per context_id, from
+-- /decision, /reward or /bandit/sync.
+CREATE TABLE IF NOT EXISTS observations (
+    context_id          TEXT PRIMARY KEY,
+    device_id           TEXT NOT NULL,
+    task_id             INTEGER NOT NULL,
+    -- context
+    timestamp           INTEGER NOT NULL,   -- epoch ms, from the phone
+    app_type            TEXT NOT NULL,
+    continuous_duration INTEGER NOT NULL,
+    focused_task        INTEGER NOT NULL,
+    switch_count        INTEGER NOT NULL,
+    -- decision
+    source              TEXT NOT NULL,      -- 'backend' or 'local'
+    notify              INTEGER NOT NULL,
+    probability         REAL NOT NULL,
+    policy_version      INTEGER,
+    global_version      INTEGER,
+    participant_version INTEGER,
+    backend_decision_delivered INTEGER,     -- 1/0 for backend decisions, NULL for local ones
+    notification_shown  INTEGER,            -- NULL if unknown
+    decision_received_at TEXT NOT NULL,
+    decision_endpoint   TEXT NOT NULL,      -- '/decision' or '/bandit/sync'
+    -- reward
+    screen_locked       INTEGER,
+    app_closed          INTEGER,
+    time_to_close       INTEGER,
+    window_started_at   INTEGER,            -- epoch ms
+    window_recovered    INTEGER,
+    reward_value        REAL,               -- R
+    reward_received_at  TEXT,
+    reward_endpoint     TEXT,               -- '/reward' or '/bandit/sync'
+    reward_applied_at   TEXT,               -- set once: a reward is applied at most once
+    global_version_after      INTEGER,      -- bandit versions the reward produced
+    participant_version_after INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_observations_device ON observations(device_id);
+
 -- POST /error reports from the app, stored exactly as received (no validation),
 -- plus server-side reports (JSON with "source": "server").
 CREATE TABLE IF NOT EXISTS error_reports (
