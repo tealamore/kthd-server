@@ -3,6 +3,7 @@ import os
 import random
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -99,7 +100,9 @@ class MathTest(unittest.TestCase):
         bandit_store.configured_policy().validate()
 
 
-class DecisionTest(unittest.TestCase):
+class BanditApiTest(unittest.TestCase):
+    """Shared setup for the endpoint tests. Has no tests of its own."""
+
     CONTEXT = {
         "context_id": "6b1f0c2e-8d4a-4b7e-9f3c-2a5d8e1b7c90",
         "task_id": 101,
@@ -140,6 +143,7 @@ class DecisionTest(unittest.TestCase):
         conn.close()
         return rows
 
+class DecisionTest(BanditApiTest):
     def test_worked_example(self):
         c = self.app(global_=example_global(), participant=example_participant())
         r = self.decide(c, draw=0.55)
@@ -218,6 +222,133 @@ class DecisionTest(unittest.TestCase):
         changed = Policy(**{**EXAMPLE.__dict__, "alpha": 0.7})
         with self.assertRaises(RuntimeError):
             create_app(database_path=self.path, api_key="", policy=changed)
+
+
+
+class RewardTest(BanditApiTest):
+    REWARD = {"screen_locked": True, "app_closed": True, "time_to_close": 45,
+              "notification_shown": True, "window_started_at": 1700000001200,
+              "window_recovered": False}
+
+    def reward(self, client, **overrides):
+        body = {"device_id": self.CONTEXT["device_id"], "context_id": self.CONTEXT["context_id"],
+                "task_id": self.CONTEXT["task_id"], **self.REWARD, **overrides}
+        return client.post("/reward", json=body)
+
+    def bandit(self, device_id=bandit_store.GLOBAL, policy=EXAMPLE):
+        conn = sqlite3.connect(self.path)
+        b = bandit_store.get_bandit(conn, policy, device_id)
+        conn.close()
+        return b
+
+    def test_worked_example_update(self):
+        c = self.app(global_=example_global())
+        self.assertTrue(self.decide(c, draw=0.0).json["notify"])  # A = 1
+        r = self.reward(c)
+        self.assertEqual((r.status_code, r.json), (200, {"success": True}))
+        g = self.bandit()
+        for got, want in zip(g.eta, [1.15, 0.95, 0, 0.95, 1.35, 1.15, -0.2, 1.35]):
+            self.assertAlmostEqual(got, want)
+        self.assertEqual(g.version, 43)
+
+    def test_creates_participant_bandit_from_prior(self):
+        c = self.app(global_=example_global())
+        self.decide(c, draw=0.99)  # A = 0
+        self.reward(c)
+        p = self.bandit(self.CONTEXT["device_id"])
+        self.assertEqual(p.version, 1)
+        x = features(encode(EXAMPLE, "SOCIAL", True), 0)
+        for got, want in zip(p.eta, [0.95 * v for v in x]):
+            self.assertAlmostEqual(got, want)
+        # The next decision uses it.
+        r = self.decide(c, context_id="next")
+        self.assertEqual(r.json["participant_version"], 1)
+
+    def test_reward_stored(self):
+        c = self.app()
+        self.decide(c, draw=0.0)
+        self.reward(c)
+        [row] = self.rows()
+        for field in ("screen_locked", "app_closed", "time_to_close", "window_started_at",
+                      "window_recovered", "notification_shown"):
+            self.assertEqual(row[field], int(self.REWARD[field]), field)
+        self.assertAlmostEqual(row["reward_value"], 0.95)
+        self.assertEqual(row["reward_endpoint"], "/reward")
+        self.assertTrue(row["reward_applied_at"])
+        self.assertTrue(row["reward_received_at"])
+        self.assertEqual((row["global_version_after"], row["participant_version_after"]), (1, 1))
+
+    def test_same_context_twice_applies_once(self):
+        c = self.app()
+        self.decide(c)
+        self.assertEqual(self.reward(c).status_code, 200)
+        self.assertEqual(self.reward(c, time_to_close=0).status_code, 200)
+        self.assertEqual(self.bandit().version, 1)
+        self.assertEqual(self.rows()[0]["time_to_close"], 45)
+
+    def test_unknown_context_404(self):
+        c = self.app()
+        self.assertEqual(self.reward(c).status_code, 404)
+        self.assertEqual(self.bandit().version, 0)
+
+    def test_other_devices_context_404(self):
+        c = self.app()
+        self.decide(c)
+        self.assertEqual(self.reward(c, device_id="someone-else").status_code, 404)
+        self.assertEqual(self.bandit().version, 0)
+
+    def test_null_notification_shown_accepted(self):
+        c = self.app()
+        self.decide(c)
+        self.assertEqual(self.reward(c, notification_shown=None).status_code, 200)
+        self.assertIsNone(self.rows()[0]["notification_shown"])
+
+    def test_late_out_of_range_time_to_close_is_clamped(self):
+        c = self.app()
+        self.decide(c, draw=0.0)
+        self.assertEqual(self.reward(c, screen_locked=False, app_closed=False,
+                                     time_to_close=400).status_code, 200)
+        self.assertEqual(self.rows()[0]["reward_value"], 0)
+
+    def test_reward_validation(self):
+        c = self.app()
+        self.decide(c)
+        body = {"device_id": self.CONTEXT["device_id"], "context_id": self.CONTEXT["context_id"],
+                "task_id": 101, **self.REWARD}
+        for field in body:
+            r = c.post("/reward", json={k: v for k, v in body.items() if k != field})
+            self.assertEqual(r.status_code, 400, field)
+        for overrides in ({"screen_locked": "true"}, {"time_to_close": 4.5},
+                          {"window_recovered": None}, {"window_started_at": -1}):
+            self.assertEqual(self.reward(c, **overrides).status_code, 400, overrides)
+        self.assertEqual(self.bandit().version, 0)
+
+    def test_concurrent_rewards_lose_no_updates(self):
+        c = self.app()
+        n = 40
+        for i in range(n):
+            self.decide(c, draw=0.0, context_id=f"ctx{i}", device_id=f"dev{i % 8}")
+        app = create_app(database_path=self.path, api_key="", policy=EXAMPLE)
+        errors = []
+
+        def send(i):
+            r = app.test_client().post("/reward", json={
+                "device_id": f"dev{i % 8}", "context_id": f"ctx{i}", "task_id": 1, **self.REWARD})
+            if r.status_code != 200:
+                errors.append(r.status_code)
+
+        threads = [threading.Thread(target=send, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        g = self.bandit()
+        self.assertEqual(g.version, n)
+        x = features(encode(EXAMPLE, "SOCIAL", True), 1)
+        self.assertAlmostEqual(g.eta[0], n * 0.95 * x[0])          # every reward counted once
+        self.assertAlmostEqual(g.precision[0][0], 1 + n * x[0] * x[0])
+        self.assertEqual(sum(self.bandit(f"dev{d}").version for d in range(8)), n)
 
 
 if __name__ == "__main__":

@@ -2,15 +2,15 @@
 
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
 calls are specified in [CONTRACT.md](CONTRACT.md). So far `POST /decision`,
-`POST /consent` and `POST /error` are built; `/reward`, `/bandit/sync` and
-`/participant/delete` are still to come.
+`POST /reward`, `POST /consent` and `POST /error` are built; `/bandit/sync`
+and `/participant/delete` are still to come.
 
 ## Run locally
 
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 44 tests
+python -m unittest discover tests   # 54 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -104,6 +104,15 @@ if the participant has one, theirs. The context and decision are saved in
 `observations` before the response is sent. Doesn't require a consent first,
 because the phone can send it before its queued `/consent` arrives. A repeat
 `context_id` gets the stored decision back.
+
+### `POST /reward`
+Applies a backend decision's reward to the global and participant bandits
+(creating the participant's from the prior on their first reward) and saves
+it on the `observations` row. Each `context_id`'s reward is applied at most
+once, whichever request delivers it; a repeat gets `200` and changes nothing.
+An unknown `context_id`, or one from another device, gets `404`. The update
+runs under SQLite's write lock (`write_transaction` in `app/db.py`), so
+concurrent rewards can't overwrite each other's changes to the global bandit.
 
 ### `POST /consent`
 Saves the consent in `consent_records` with the server's `received_at`.
