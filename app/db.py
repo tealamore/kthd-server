@@ -47,6 +47,14 @@ CREATE TABLE IF NOT EXISTS rewards (
     extra        TEXT
 );
 
+-- POST /error reports from the app, stored exactly as received (no validation).
+CREATE TABLE IF NOT EXISTS error_reports (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key TEXT UNIQUE,               -- Idempotency-Key header, so retries aren't stored twice
+    body            TEXT NOT NULL,             -- raw request body
+    received_at     TEXT NOT NULL              -- server time (UTC)
+);
+
 CREATE INDEX IF NOT EXISTS idx_decisions_participant ON decisions(participant_id);
 CREATE INDEX IF NOT EXISTS idx_consents_participant ON consents(participant_id);
 """

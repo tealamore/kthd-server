@@ -107,6 +107,33 @@ class ApiTest(unittest.TestCase):
                              content_type="application/json")
         self.assertEqual(r.status_code, 422)
 
+    # --- error ---
+    def error_rows(self):
+        import sqlite3
+        conn = sqlite3.connect(self.app.config["DATABASE_PATH"])
+        rows = conn.execute("SELECT idempotency_key, body FROM error_reports ORDER BY id").fetchall()
+        conn.close()
+        return rows
+
+    def test_error_stores_raw_body(self):
+        raw = '{"device_id": "8f3a21b4c5e67890", "endpoint": "POST /reward", "http_status": 400}'
+        r = self.client.post("/error", data=raw, content_type="application/json",
+                             headers={"Idempotency-Key": "k1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json, {"success": True})
+        self.assertEqual(self.error_rows(), [("k1", raw)])
+
+    def test_error_accepts_anything(self):
+        self.assertEqual(self.client.post("/error", data="not json").status_code, 200)
+        self.assertEqual(self.client.post("/error").status_code, 200)
+        self.assertEqual([b for _, b in self.error_rows()], ["not json", ""])
+
+    def test_error_duplicate_idempotency_key_stored_once(self):
+        for _ in range(2):
+            r = self.client.post("/error", json={"a": 1}, headers={"Idempotency-Key": "same"})
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(self.error_rows()), 1)
+
     # --- auth ---
     def test_api_key(self):
         app = create_app(database_path=os.path.join(self.tmp.name, "auth.db"), api_key="secret")

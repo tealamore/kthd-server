@@ -1,6 +1,7 @@
 """JITAI backend: consent, intervention opportunities, rewards."""
 import hmac
 import json
+import logging
 import os
 import sqlite3
 import uuid
@@ -11,6 +12,8 @@ from pydantic import ValidationError
 from . import policy
 from .db import close_db, get_db, init_db, iso, now_utc, to_json
 from .schemas import ConsentIn, OpportunityIn, RewardIn
+
+log = logging.getLogger(__name__)
 
 
 def create_app(database_path: str | None = None, api_key: str | None = None) -> Flask:
@@ -181,5 +184,20 @@ def create_app(database_path: str | None = None, api_key: str | None = None) -> 
             "reward": body.reward,
             "received_at": received_at,
         }), 201
+
+    @app.post("/error")
+    def post_error():
+        # Stored as-is: no checks on keys or structure.
+        body = request.get_data(as_text=True)
+        key = request.headers.get("Idempotency-Key") or None
+        db = get_db()
+        cur = db.execute(
+            "INSERT OR IGNORE INTO error_reports (idempotency_key, body, received_at) VALUES (?, ?, ?)",
+            (key, body, now_utc()),
+        )
+        db.commit()
+        if cur.rowcount:  # not a retry of a report we already have
+            log.error("Error report from app: %s", body)
+        return jsonify({"success": True}), 200
 
     return app
