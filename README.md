@@ -8,7 +8,7 @@ intervention opportunity (server picks the arm), and record the reward.
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 13 tests
+python -m unittest discover tests   # 19 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -86,7 +86,7 @@ API key set.
 | Variable        | Default         | Meaning |
 |-----------------|-----------------|---------|
 | `DATABASE_PATH` | `data/jitai.db` | Where the SQLite file lives. Must be on a persistent disk in production. |
-| `JITAI_API_KEY` | *(empty)*       | If set, every request except `/health` and `/admin/*` needs header `X-API-Key: <value>`. Set it in production. |
+| `JITAI_API_KEY` | *(empty)*       | If set, every request except `/health` and `/admin/*` needs header `X-API-Key: <value>`. Set it in production: the app has the same key built in and sends it on every request. |
 | `ADMIN_KEY`     | *(empty)*       | Turns on `GET /admin/backup` (header `X-Admin-Key: <value>`). Keep it off the phone. |
 | `SQLITE_JOURNAL_MODE` | `DELETE`  | Leave as is on PythonAnywhere (network disk). `WAL` is only safe on a local disk. |
 | `PORT`          | `8000`          | Port for `python wsgi.py`. |
@@ -134,6 +134,12 @@ row decides whether they can get decisions.
 → `201`. Send this for every decision, whatever arm was picked (including
 `no_intervention` and unavailable decisions). `404` means an unknown
 decision. `409` means a reward was already recorded for it.
+
+### `POST /error`
+The app reports failed requests here. The raw body is saved to the
+`error_reports` table as-is (no validation), with the server's
+`received_at`, and logged at error level. A repeat `Idempotency-Key` is not
+saved twice. Always returns `200` with `{"success": true}`.
 
 ### `GET /health`
 → `{"status": "ok"}`. Doesn't need the API key.
