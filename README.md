@@ -86,7 +86,7 @@ API key set.
 | Variable        | Default         | Meaning |
 |-----------------|-----------------|---------|
 | `DATABASE_PATH` | `data/jitai.db` | Where the SQLite file lives. Must be on a persistent disk in production. |
-| `JITAI_API_KEY` | *(empty)*       | If set, every request except `/health` and `/admin/*` needs header `X-API-Key: <value>`. Set it in production. |
+| `JITAI_API_KEY` | *(empty)*       | If set, every request except `/health` and `/admin/*` needs header `X-API-Key: <value>`. Set it in production: the app has the same key built in and sends it on every request. |
 | `ADMIN_KEY`     | *(empty)*       | Turns on `GET /admin/backup` (header `X-Admin-Key: <value>`). Keep it off the phone. |
 | `SQLITE_JOURNAL_MODE` | `DELETE`  | Leave as is on PythonAnywhere (network disk). `WAL` is only safe on a local disk. |
 | `PORT`          | `8000`          | Port for `python wsgi.py`. |

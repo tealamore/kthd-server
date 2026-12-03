@@ -143,6 +143,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(c.post("/consent", json=body).status_code, 401)
         self.assertEqual(c.post("/consent", json=body, headers={"X-API-Key": "wrong"}).status_code, 401)
         self.assertEqual(c.post("/consent", json=body, headers={"X-API-Key": "secret"}).status_code, 201)
+        self.assertEqual(c.post("/error", data="x").status_code, 401)
+        self.assertEqual(c.post("/error", data="x", headers={"X-API-Key": "secret"}).status_code, 200)
 
 
     # --- storage ---
