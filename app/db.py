@@ -6,6 +6,26 @@ from datetime import datetime, timezone
 from flask import g, current_app
 
 SCHEMA = """
+-- Responses already sent for an Idempotency-Key, so a retried request gets
+-- the same answer without being processed twice. Only 2xx responses are kept.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key          TEXT PRIMARY KEY,
+    endpoint     TEXT NOT NULL,
+    status       INTEGER NOT NULL,
+    response     TEXT NOT NULL,             -- response body (JSON)
+    created_at   TEXT NOT NULL              -- server time (UTC)
+);
+
+-- POST /consent. Append-only: each request is a new row.
+CREATE TABLE IF NOT EXISTS consent_records (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id        TEXT NOT NULL,
+    consented        INTEGER NOT NULL,      -- 1 = true, 0 = false
+    consent_time_utc TEXT NOT NULL,         -- client-reported time, ISO 8601 UTC
+    received_at      TEXT NOT NULL          -- server time (UTC)
+);
+CREATE INDEX IF NOT EXISTS idx_consent_records_device ON consent_records(device_id);
+
 -- POST /error reports from the app, stored exactly as received (no validation).
 CREATE TABLE IF NOT EXISTS error_reports (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -15,6 +15,89 @@ class ApiTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    # --- consent ---
+    CONSENT = {"device_id": "8f3a21b4c5e67890", "consented": True,
+               "consent_time_utc": "2026-10-21T12:00:00Z"}
+
+    def consent(self, body=None, key=None, **overrides):
+        body = {**self.CONSENT, **overrides} if body is None else body
+        headers = {"Idempotency-Key": key} if key else {}
+        return self.client.post("/consent", json=body, headers=headers)
+
+    def consent_rows(self):
+        import sqlite3
+        conn = sqlite3.connect(self.app.config["DATABASE_PATH"])
+        rows = conn.execute(
+            "SELECT device_id, consented, consent_time_utc, received_at FROM consent_records ORDER BY id"
+        ).fetchall()
+        conn.close()
+        return rows
+
+    def test_consent_saved(self):
+        r = self.consent(key="k1")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json, {"success": True})
+        [(device, consented, consent_time, received_at)] = self.consent_rows()
+        self.assertEqual((device, consented, consent_time),
+                         ("8f3a21b4c5e67890", 1, "2026-10-21T12:00:00+00:00"))
+        self.assertTrue(received_at)
+
+    def test_consent_false_saved(self):
+        self.assertEqual(self.consent(consented=False).status_code, 200)
+        self.assertEqual(self.consent_rows()[0][1], 0)
+
+    def test_consent_time_converted_to_utc(self):
+        self.consent(consent_time_utc="2026-10-21T08:00:00-04:00")
+        self.assertEqual(self.consent_rows()[0][2], "2026-10-21T12:00:00+00:00")
+
+    def test_consent_extra_fields_ignored(self):
+        self.assertEqual(self.consent(new_field="x").status_code, 200)
+
+    def test_consent_missing_fields(self):
+        for field in self.CONSENT:
+            body = {k: v for k, v in self.CONSENT.items() if k != field}
+            self.assertEqual(self.consent(body).status_code, 400, field)
+        self.assertEqual(self.consent_rows(), [])
+
+    def test_consent_wrong_types(self):
+        for overrides in ({"device_id": ""}, {"device_id": 123}, {"device_id": None},
+                          {"consented": "true"}, {"consented": 1}, {"consented": None}):
+            self.assertEqual(self.consent(**overrides).status_code, 400, overrides)
+        self.assertEqual(self.consent_rows(), [])
+
+    def test_consent_invalid_timestamp(self):
+        for ts in ("yesterday", "2026-13-45T12:00:00Z", "2026-10-21T12:00:00", 1700000000, None):
+            self.assertEqual(self.consent(consent_time_utc=ts).status_code, 400, ts)
+        self.assertEqual(self.consent_rows(), [])
+
+    def test_consent_malformed_json(self):
+        for data in ("not json", "", "[]", '"a string"'):
+            r = self.client.post("/consent", data=data, content_type="application/json")
+            self.assertEqual(r.status_code, 400, data)
+
+    def test_consent_duplicate_idempotency_key(self):
+        first = self.consent(key="same")
+        second = self.consent(key="same")
+        self.assertEqual((first.status_code, first.json), (second.status_code, second.json))
+        self.assertEqual(len(self.consent_rows()), 1)
+
+    def test_consent_different_keys_both_saved(self):
+        self.consent(key="a")
+        self.consent(key="b", consented=False)
+        self.assertEqual([row[1] for row in self.consent_rows()], [1, 0])
+
+    def test_consent_failed_request_does_not_use_up_key(self):
+        self.assertEqual(self.consent(key="k", consented="yes").status_code, 400)
+        self.assertEqual(self.consent(key="k").status_code, 200)
+        self.assertEqual(len(self.consent_rows()), 1)
+
+    def test_consent_requires_api_key(self):
+        app = create_app(database_path=os.path.join(self.tmp.name, "auth.db"), api_key="secret")
+        c = app.test_client()
+        self.assertEqual(c.post("/consent", json=self.CONSENT).status_code, 401)
+        r = c.post("/consent", json=self.CONSENT, headers={"X-API-Key": "secret"})
+        self.assertEqual(r.status_code, 200)
+
     # --- error ---
     def error_rows(self):
         import sqlite3
