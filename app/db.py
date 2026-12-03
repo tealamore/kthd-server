@@ -68,7 +68,14 @@ def connect(path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
+    # DELETE is safe on network disks like PythonAnywhere's; WAL only on a local disk.
+    mode = os.environ.get("SQLITE_JOURNAL_MODE", "DELETE").upper()
+    if mode not in ("DELETE", "WAL"):
+        raise ValueError(f"SQLITE_JOURNAL_MODE must be DELETE or WAL, not {mode!r}")
+    conn.execute(f"PRAGMA journal_mode = {mode}")
+    # Wait for every write to reach the disk before reporting success,
+    # so a crash or restart can't lose data the app was told was saved.
+    conn.execute("PRAGMA synchronous = FULL")
     return conn
 
 

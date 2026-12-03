@@ -145,5 +145,36 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(c.post("/consent", json=body, headers={"X-API-Key": "secret"}).status_code, 201)
 
 
+    # --- storage ---
+    def test_journal_mode_defaults_to_delete(self):
+        from app.db import connect
+        conn = connect(self.app.config["DATABASE_PATH"])
+        self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 2)  # FULL
+        conn.close()
+
+    # --- backup ---
+    def test_backup(self):
+        import sqlite3
+        app = create_app(database_path=os.path.join(self.tmp.name, "b.db"), api_key="secret",
+                         admin_key="admin")
+        c = app.test_client()
+        c.post("/error", data="boom", headers={"X-API-Key": "secret"})
+        self.assertEqual(c.get("/admin/backup").status_code, 401)
+        self.assertEqual(c.get("/admin/backup", headers={"X-Admin-Key": "wrong"}).status_code, 401)
+        r = c.get("/admin/backup", headers={"X-Admin-Key": "admin"})
+        self.assertEqual(r.status_code, 200)
+        path = os.path.join(self.tmp.name, "downloaded.db")
+        with open(path, "wb") as f:
+            f.write(r.data)
+        r.close()
+        conn = sqlite3.connect(path)
+        self.assertEqual(conn.execute("SELECT body FROM error_reports").fetchall(), [("boom",)])
+        conn.close()
+
+    def test_backup_off_without_admin_key(self):
+        self.assertEqual(self.client.get("/admin/backup").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()

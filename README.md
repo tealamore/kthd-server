@@ -8,7 +8,7 @@ intervention opportunity (server picks the arm), and record the reward.
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 16 tests
+python -m unittest discover tests   # 19 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
