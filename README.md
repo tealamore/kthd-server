@@ -1,14 +1,16 @@
-# JITAI backend
+# KTHD backend
 
-Small Flask + SQLite API with three endpoints: save consent, handle an
-intervention opportunity (server picks the arm), and record the reward.
+Small Flask + SQLite API for the KTHD Android app. The endpoints the app
+calls are specified in [CONTRACT.md](CONTRACT.md). So far only `POST /error`
+is built; `/context`, `/consent`, `/reward` and `/participant/delete` are
+tracked in the GitHub issues.
 
 ## Run locally
 
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 19 tests
+python -m unittest discover tests   # 7 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -93,47 +95,7 @@ API key set.
 
 ## API
 
-All bodies are JSON. Timestamps (`occurred_at`) are optional ISO-8601 strings
-from the phone. The server also stamps its own `received_at` in UTC.
-
-### `POST /consent`
-```json
-{ "participant_id": "p1", "consented": true, "consent_version": "v1.0",
-  "occurred_at": "2026-10-21T09:00:00-04:00" }
-```
-→ `201` with `consent_id`. Each call adds a row and nothing is overwritten.
-To record a withdrawal, send `"consented": false`. The participant's latest
-row decides whether they can get decisions.
-
-### `POST /opportunity`
-```json
-{ "participant_id": "p1",
-  "context": { "steps_last_hour": 120, "location": "home" },
-  "available": true,
-  "client_decision_id": "a-uuid-generated-on-the-phone",
-  "occurred_at": "2026-10-21T10:00:00Z" }
-```
-→ `201`
-```json
-{ "decision_id": "…", "arm": "intervention", "probability": 0.5,
-  "available": true, "policy_version": "uniform-v1", "received_at": "…" }
-```
-- `context` can hold anything. It's stored as JSON.
-- `available: false` means the phone shouldn't randomize, for example while
-  the user is driving. You get the control arm with probability 1.
-- `403` means the participant hasn't consented or has withdrawn.
-- `client_decision_id` is optional but recommended. If the phone retries
-  after a timeout, sending the same id gives back the same decision (`200`)
-  without a second randomization.
-- **Save `decision_id` on the phone.** You need it to send the reward.
-
-### `POST /reward`
-```json
-{ "decision_id": "…", "reward": 1.0, "occurred_at": "…" }
-```
-→ `201`. Send this for every decision, whatever arm was picked (including
-`no_intervention` and unavailable decisions). `404` means an unknown
-decision. `409` means a reward was already recorded for it.
+See [CONTRACT.md](CONTRACT.md) for request and response details.
 
 ### `POST /error`
 The app reports failed requests here. The raw body is saved to the
@@ -156,16 +118,9 @@ curl -H "X-Admin-Key: YOUR_ADMIN_KEY" https://YOURNAME.pythonanywhere.com/admin/
 
 Edit `app/policy.py`. `ARMS` holds the arm names and their probabilities.
 `choose_arm()` makes the pick and `update()` runs after each reward, which is
-where a bandit learning step goes. Every decision stores the probability and
-`POLICY_VERSION`, so you can still analyze the data after changing the policy.
-
-## Getting the data out
-
-```bash
-python export_csv.py data/jitai.db decisions.csv
-```
-This gives one row per decision with its reward. Context fields become
-`ctx_*` columns.
+where a bandit learning step goes. Store the probability and `POLICY_VERSION`
+with every decision, so you can still analyze the data after changing the
+policy. (No endpoint calls the policy yet; `/context` and `/reward` will.)
 
 ## Deploying to PythonAnywhere
 
@@ -220,8 +175,8 @@ Point the phone app at `https://YOURNAME.pythonanywhere.com` and send
 - **The day the study starts:** on the Web tab, click *Run until 1 month
   from today*. Free web apps stop after a month without this.
 - **Every day:** download a backup with the curl command under
-  `GET /admin/backup` and keep the copies. Run `export_csv.py` on a
-  downloaded copy, not the live file.
+  `GET /admin/backup` and keep the copies. Analyze a downloaded copy, not
+  the live file.
 - **Don't open the live database file from a PythonAnywhere console while
   the study is running.** Consoles run on different machines from the web
   app, and SQLite on a shared network drive is where locking problems
