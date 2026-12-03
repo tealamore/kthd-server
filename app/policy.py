@@ -1,48 +1,24 @@
-"""Arm-selection policy.
+"""The bandit policy: the settings both the backend and the phone use (CONTRACT.md, Bandit Model).
 
-This is the only file you should need to touch to change how arms are picked.
-The API calls `choose_arm` at every intervention opportunity and `update`
-whenever a reward arrives. Whatever you do in here, return the probability
-of the arm you picked: an unbiased analysis needs it (micro-randomized
-trial / off-policy evaluation both need it).
+Change a value here and bump POLICY_VERSION in the same commit. The app refuses
+to start if the stored policy for this version doesn't match, so a change can't
+slip through without a new version.
 """
-import random
+POLICY_VERSION = 1
 
-POLICY_VERSION = "uniform-v1"
+ALPHA = 0.5                 # weight of the global bandit; 1 - ALPHA goes to the participant's
+MIN_PROBABILITY = 0.1       # clamp for the probability of notifying
+MAX_PROBABILITY = 0.9
+NOISE_VARIANCE = 0.25       # sigma^2, for rewards in [0, 1]
 
-# The arm that is delivered when a participant is not available for
-# randomization. It should mean "do nothing".
-CONTROL_ARM = "no_intervention"
+# Categories that get their own one-hot column, in column order. Anything else,
+# including UNDEFINED, encodes as all zeros (the reference category).
+APP_TYPES = ["GAME", "AUDIO", "VIDEO", "IMAGE", "SOCIAL", "NEWS", "MAPS", "PRODUCTIVITY",
+             "ACCESSIBILITY"]
 
-# Arm name -> randomization probability. Must sum to 1.
-ARMS = {
-    "no_intervention": 0.5,
-    "intervention": 0.5,
-}
+# Weights of the reward value R. Non-negative, summing to 1.
+REWARD_WEIGHTS = {"screen_locked": 1 / 3, "app_closed": 1 / 3, "time_to_close": 1 / 3}
 
-_rng = random.SystemRandom()
-
-assert abs(sum(ARMS.values()) - 1.0) < 1e-9, "ARMS probabilities must sum to 1"
-assert CONTROL_ARM in ARMS
-
-
-def choose_arm(participant_id: str, context: dict, available: bool) -> tuple[str, float]:
-    """Return (arm, probability_of_that_arm)."""
-    if not available:
-        # Not randomized: control arm with certainty.
-        return CONTROL_ARM, 1.0
-
-    names = list(ARMS)
-    weights = [ARMS[n] for n in names]
-    arm = _rng.choices(names, weights=weights, k=1)[0]
-    return arm, ARMS[arm]
-
-
-def update(participant_id: str, context: dict, arm: str, probability: float, reward: float) -> None:
-    """Called after every reward is saved. Uniform randomization learns nothing.
-
-    To switch to a bandit (e.g. Thompson sampling), keep per-arm parameters
-    (in memory, or better, in a table), update them here, and sample from
-    them in `choose_arm`. Bump POLICY_VERSION when you change the policy.
-    """
-    return None
+# Prior for every new bandit: precision = PRIOR_PRECISION * I, eta = 0, so it starts at pi = 0.5.
+# Backend only; not sent to the phone.
+PRIOR_PRECISION = 1.0

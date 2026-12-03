@@ -1,16 +1,16 @@
 # KTHD backend
 
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
-calls are specified in [CONTRACT.md](CONTRACT.md). So far `POST /consent` and
-`POST /error` are built; `/context`, `/reward` and `/participant/delete` are
-tracked in the GitHub issues.
+calls are specified in [CONTRACT.md](CONTRACT.md). So far `POST /decision`,
+`POST /consent` and `POST /error` are built; `/reward`, `/bandit/sync` and
+`/participant/delete` are still to come.
 
 ## Run locally
 
 ```bash
 pip install -r requirements.txt
 python wsgi.py                      # http://localhost:8000
-python -m unittest discover tests   # 22 tests
+python -m unittest discover tests   # 44 tests
 ```
 
 The database file is created at `data/jitai.db` (change with `DATABASE_PATH`).
@@ -97,6 +97,14 @@ API key set.
 
 See [CONTRACT.md](CONTRACT.md) for request and response details.
 
+### `POST /decision`
+Makes the notify / don't-notify decision for a context with the Thompson
+sampling policy in CONTRACT.md (Bandit Model), using the global bandit and,
+if the participant has one, theirs. The context and decision are saved in
+`observations` before the response is sent. Doesn't require a consent first,
+because the phone can send it before its queued `/consent` arrives. A repeat
+`context_id` gets the stored decision back.
+
 ### `POST /consent`
 Saves the consent in `consent_records` with the server's `received_at`.
 `consent_time_utc` must include a timezone and is stored in UTC. Bad requests
@@ -128,13 +136,18 @@ endpoint is off (`404`).
 curl -H "X-Admin-Key: YOUR_ADMIN_KEY" https://YOURNAME.pythonanywhere.com/admin/backup -o backup.db
 ```
 
-## Changing arms or the policy
+## Changing the bandit policy
 
-Edit `app/policy.py`. `ARMS` holds the arm names and their probabilities.
-`choose_arm()` makes the pick and `update()` runs after each reward, which is
-where a bandit learning step goes. Store the probability and `POLICY_VERSION`
-with every decision, so you can still analyze the data after changing the
-policy. (No endpoint calls the policy yet; `/context` and `/reward` will.)
+The policy settings (alpha, probability clamps, noise variance, `APP_TYPES`,
+reward weights, prior) are in `app/policy.py`; the math is in `app/bandit.py`
+and must match the phone's `BanditMath.kt`. Change a setting and bump
+`POLICY_VERSION` in the same commit: the server refuses to start if the stored
+settings for the current version don't match. Every policy version is kept in
+the `policies` table, and every decision stores the version it used.
+
+Rebuilding the bandits after a policy change isn't implemented yet (it comes
+with `/bandit/sync`), so for now the server also refuses to start if bandits
+from an older version exist.
 
 ## Deploying to PythonAnywhere
 
