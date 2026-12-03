@@ -1,4 +1,5 @@
 """Run with: python -m unittest discover tests"""
+import json
 import os
 import tempfile
 import unittest
@@ -85,6 +86,32 @@ class ApiTest(unittest.TestCase):
         self.consent(key="a")
         self.consent(key="b", consented=False)
         self.assertEqual([row[1] for row in self.consent_rows()], [1, 0])
+
+    def test_consent_repeat_logged_as_error_not_saved(self):
+        self.assertEqual(self.consent(key="a").status_code, 200)
+        r = self.consent(key="b", consent_time_utc="2026-10-22T12:00:00Z")
+        self.assertEqual((r.status_code, r.json), (200, {"success": True}))
+        self.assertEqual(len(self.consent_rows()), 1)
+        [(key, body)] = self.error_rows()
+        self.assertIsNone(key)
+        report = json.loads(body)
+        self.assertEqual(report["source"], "server")
+        self.assertEqual(report["endpoint"], "POST /consent")
+        self.assertEqual(report["device_id"], "8f3a21b4c5e67890")
+        self.assertEqual(report["idempotency_key"], "b")
+        self.assertEqual(json.loads(report["request_body"])["consent_time_utc"], "2026-10-22T12:00:00Z")
+
+    def test_consent_repeat_retried_logs_one_error(self):
+        self.consent(key="a")
+        self.consent(key="b")
+        self.consent(key="b")
+        self.assertEqual(len(self.error_rows()), 1)
+
+    def test_consent_other_devices_unaffected(self):
+        self.consent()
+        self.assertEqual(self.consent(device_id="another").status_code, 200)
+        self.assertEqual(len(self.consent_rows()), 2)
+        self.assertEqual(self.error_rows(), [])
 
     def test_consent_failed_request_does_not_use_up_key(self):
         self.assertEqual(self.consent(key="k", consented="yes").status_code, 400)

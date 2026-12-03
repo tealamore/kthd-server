@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     created_at   TEXT NOT NULL              -- server time (UTC)
 );
 
--- POST /consent. Append-only: each request is a new row.
+-- POST /consent. One row per consent; a device's repeat consents aren't saved.
 CREATE TABLE IF NOT EXISTS consent_records (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     device_id        TEXT NOT NULL,
@@ -25,8 +25,12 @@ CREATE TABLE IF NOT EXISTS consent_records (
     received_at      TEXT NOT NULL          -- server time (UTC)
 );
 CREATE INDEX IF NOT EXISTS idx_consent_records_device ON consent_records(device_id);
+-- At most one "consented: true" per device. Repeats are logged to error_reports instead.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_consent_records_one_consent
+    ON consent_records(device_id) WHERE consented = 1;
 
--- POST /error reports from the app, stored exactly as received (no validation).
+-- POST /error reports from the app, stored exactly as received (no validation),
+-- plus server-side reports (JSON with "source": "server").
 CREATE TABLE IF NOT EXISTS error_reports (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     idempotency_key TEXT UNIQUE,               -- Idempotency-Key header, so retries aren't stored twice

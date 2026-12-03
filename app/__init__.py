@@ -61,13 +61,17 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
                 return app.response_class(row["response"], status=row["status"],
                                           mimetype="application/json")
 
+            # Seen this key before? Send back the response we gave the first time.
             if key and (stored := stored_response()):
                 return stored
 
+            # Run the endpoint itself (e.g. post_consent). Its writes aren't committed yet.
             resp = make_response(view(*args, **kwargs))
             if not 200 <= resp.status_code < 300:
+                # It failed: undo its writes and don't remember the key, so a retry can succeed.
                 db.rollback()
                 return resp
+            # It succeeded: save the response under the key and commit both together.
             try:
                 if key:
                     db.execute(
@@ -84,6 +88,16 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
                 raise
             return resp
         return wrapper
+
+    def record_error(db, body: str, idempotency_key: str | None = None) -> bool:
+        """Save an error report and log it. Doesn't commit. False if the key was already saved."""
+        cur = db.execute(
+            "INSERT OR IGNORE INTO error_reports (idempotency_key, body, received_at) VALUES (?, ?, ?)",
+            (idempotency_key, body, now_utc()),
+        )
+        if cur.rowcount:
+            log.error("Error report: %s", body)
+        return bool(cur.rowcount)
 
     @app.before_request
     def check_api_key():
@@ -130,26 +144,30 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
         body, err = parse(ConsentIn)
         if err:
             return err
-        get_db().execute(
-            """INSERT INTO consent_records (device_id, consented, consent_time_utc, received_at)
+        db = get_db()
+        cur = db.execute(
+            """INSERT OR IGNORE INTO consent_records (device_id, consented, consent_time_utc, received_at)
                VALUES (?, ?, ?, ?)""",
             (body.device_id, int(body.consented), body.consent_time_utc.isoformat(), now_utc()),
         )
+        if cur.rowcount == 0:
+            # The device already has a consent (unique index). Don't save it again; report it.
+            record_error(db, json.dumps({
+                "source": "server",
+                "endpoint": "POST /consent",
+                "error": "Device has already consented; consent not saved again",
+                "device_id": body.device_id,
+                "idempotency_key": request.headers.get("Idempotency-Key"),
+                "request_body": request.get_data(as_text=True),
+            }))
         return jsonify({"success": True}), 200
 
     @app.post("/error")
     def post_error():
         # Stored as-is: no checks on keys or structure.
-        body = request.get_data(as_text=True)
-        key = request.headers.get("Idempotency-Key") or None
         db = get_db()
-        cur = db.execute(
-            "INSERT OR IGNORE INTO error_reports (idempotency_key, body, received_at) VALUES (?, ?, ?)",
-            (key, body, now_utc()),
-        )
+        record_error(db, request.get_data(as_text=True), request.headers.get("Idempotency-Key") or None)
         db.commit()
-        if cur.rowcount:  # not a retry of a report we already have
-            log.error("Error report from app: %s", body)
         return jsonify({"success": True}), 200
 
     return app
