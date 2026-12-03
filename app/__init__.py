@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from . import bandit, bandit_store
 from .bandit import Policy
 from .db import close_db, connect, get_db, init_db, now_utc, write_transaction
-from .schemas import ConsentIn, DecisionIn, RewardIn
+from .schemas import ConsentIn, DecisionIn, DeleteParticipantIn, RewardIn
 
 log = logging.getLogger(__name__)
 
@@ -252,6 +252,38 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
             "participant_version": row["participant_version"],
             "policy_version": row["policy_version"],
         }), 200
+
+    @app.post("/participant/delete")
+    @idempotent
+    def post_participant_delete():
+        """Delete everything stored for a device, in one transaction (@idempotent commits it).
+
+        The global bandit keeps the rewards it already learned (CONTRACT.md). This request's
+        own Idempotency-Key record is saved after the deletes, so a retry is still answered.
+        """
+        body, err = parse(DeleteParticipantIn)
+        if err:
+            return err
+        db = get_db()
+        device_id = body.device_id
+        deleted = {
+            "consent_records": db.execute(
+                "DELETE FROM consent_records WHERE device_id = ?", (device_id,)).rowcount,
+            "observations": db.execute(
+                "DELETE FROM observations WHERE device_id = ?", (device_id,)).rowcount,
+            "bandits": db.execute(
+                "DELETE FROM bandits WHERE device_id = ?", (device_id,)).rowcount
+            if device_id != bandit_store.GLOBAL else 0,
+            # Error reports are stored as raw text: match the top-level device_id, and also
+            # any report that mentions the ID anywhere (e.g. a body that isn't valid JSON).
+            "error_reports": db.execute(
+                """DELETE FROM error_reports
+                   WHERE (json_valid(body) AND json_extract(body, '$.device_id') = ?)
+                      OR (length(?) >= 8 AND instr(body, ?) > 0)""",
+                (device_id, device_id, device_id)).rowcount,
+        }
+        log.info("Participant data deleted: %s", deleted)
+        return jsonify({"success": True}), 200
 
     @app.post("/error")
     def post_error():

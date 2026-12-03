@@ -52,3 +52,7 @@ class RewardIn(RewardFields):
     context_id: ContextId
     task_id: int
     notification_shown: bool | None                 # required, but may be null
+
+
+class DeleteParticipantIn(_Base):
+    device_id: DeviceId
