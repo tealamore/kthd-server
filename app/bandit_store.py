@@ -3,6 +3,7 @@ import json
 import sqlite3
 
 from . import policy as policy_settings
+from . import bandit
 from .bandit import Bandit, Policy, prior
 from .db import now_utc
 
@@ -72,4 +73,40 @@ def save_bandit(conn: sqlite3.Connection, policy: Policy, device_id: str, bandit
                eta = excluded.eta, updated_at = excluded.updated_at""",
         (device_id, policy.version, bandit.version, json.dumps(bandit.precision),
          json.dumps(bandit.eta), now_utc()),
+    )
+
+
+def apply_reward(conn: sqlite3.Connection, policy: Policy, row, reward, endpoint: str) -> None:
+    """Apply a context's reward to the global and participant bandits, once.
+
+    Shared by /reward and /bandit/sync. The caller must hold the write lock
+    (db.write_transaction) and have checked that row["reward_applied_at"] is
+    NULL; the observation and both bandits then commit together, so a retry
+    can never apply the same reward twice.
+
+    `row` is the observation; `reward` has screen_locked, app_closed,
+    time_to_close, window_started_at and window_recovered. Uses the current
+    policy for the encoding and the reward weights, and the arm actually played.
+    """
+    s = bandit.encode(policy, row["app_type"], bool(row["focused_task"]))
+    arm = 1 if row["notify"] else 0
+    r = bandit.reward_value(policy, reward.screen_locked, reward.app_closed, reward.time_to_close)
+
+    global_ = get_bandit(conn, policy, GLOBAL)
+    participant = get_bandit(conn, policy, row["device_id"]) or prior(policy)
+    bandit.update(policy, global_, s, arm, r)
+    bandit.update(policy, participant, s, arm, r)
+    save_bandit(conn, policy, GLOBAL, global_)
+    save_bandit(conn, policy, row["device_id"], participant)
+
+    now = now_utc()
+    conn.execute(
+        """UPDATE observations SET
+               screen_locked = ?, app_closed = ?, time_to_close = ?, window_started_at = ?,
+               window_recovered = ?, reward_value = ?, reward_received_at = ?, reward_endpoint = ?,
+               reward_applied_at = ?, global_version_after = ?, participant_version_after = ?
+           WHERE context_id = ?""",
+        (int(reward.screen_locked), int(reward.app_closed), reward.time_to_close,
+         reward.window_started_at, int(reward.window_recovered), r, now, endpoint, now,
+         global_.version, participant.version, row["context_id"]),
     )

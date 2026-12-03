@@ -14,8 +14,8 @@ from pydantic import ValidationError
 
 from . import bandit, bandit_store
 from .bandit import Policy
-from .db import close_db, connect, get_db, init_db, now_utc
-from .schemas import ConsentIn, DecisionIn
+from .db import close_db, connect, get_db, init_db, now_utc, write_transaction
+from .schemas import ConsentIn, DecisionIn, RewardIn
 
 log = logging.getLogger(__name__)
 
@@ -215,6 +215,28 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
             "participant_version": participant.version if participant else None,
             "policy_version": policy.version,
         }), 200
+
+    @app.post("/reward")
+    def post_reward():
+        # De-duplicated by context_id, not Idempotency-Key: if the phone timed out after we
+        # applied this, the same reward comes back through /bandit/sync under another key.
+        body, err = parse(RewardIn)
+        if err:
+            return err
+        db = get_db()
+        with write_transaction(db):
+            row = db.execute("SELECT * FROM observations WHERE context_id = ?",
+                             (body.context_id,)).fetchone()
+            if row is None or row["device_id"] != body.device_id:
+                # The phone applies it locally and sends it through /bandit/sync instead.
+                return error(404, "Unknown context_id")
+            if row["reward_applied_at"] is None:
+                bandit_store.apply_reward(db, app.config["POLICY"], row, body, "/reward")
+                if row["notification_shown"] is None:
+                    db.execute("UPDATE observations SET notification_shown = ? WHERE context_id = ?",
+                               (None if body.notification_shown is None else int(body.notification_shown),
+                                body.context_id))
+        return jsonify({"success": True}), 200
 
     def stored_decision(db, context_id: str):
         row = db.execute(
