@@ -362,6 +362,8 @@ Sent directly, never through the queue:
 
 If it fails, the phone keeps its current bandits and its pending observations, which go in the next sync. Every attempt is a new request built from the phone's state at that moment, with its own `Idempotency-Key`, so an observation can arrive in more than one request (see *Backend processing*).
 
+**At most 2,000 observations per request.** A phone with more pending sends the 2,000 oldest, and as soon as that request is accepted, the next 2,000, until none are left. The backend answers `400` to a request with more. The cap keeps every sync under the backend's 1 MiB request limit: a typical 2,000 are about 940 KB of JSON, and even with the largest realistic field values they stay under 1 MiB. A phone can't reach the cap in normal use: the 2-week study produces at most about 4,000 observations per phone in total, and they are normally sent within minutes.
+
 * **HTTP Verb**: `POST`
 * **Path**: `/bandit/sync`
 
@@ -426,8 +428,8 @@ A plain download, from a phone with no pending observations:
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `device_id` | `string` | Yes | Unique Participant Android ID |
-| `observations` | `Observation[]` | Yes | Every pending observation whose 5-minute reward window is over, oldest first. Empty if there are none. |
-| `local_bandits` | `object` \| `null` | Yes | The phone's local bandits, for verification only (see below). `null` if `observations` is empty or the phone has no bandits. |
+| `observations` | `Observation[]` | Yes | Every pending observation whose 5-minute reward window is over, oldest first, at most 2,000 (the oldest 2,000 if there are more). Empty if there are none. |
+| `local_bandits` | `object` \| `null` | Yes | The phone's local bandits, for verification only (see below): the downloaded bandits with the rewards in this request's `observations` applied, and no others. `null` if `observations` is empty or the phone has no bandits. |
 | `local_bandits.policy_version` | `integer` | Yes | Policy the local bandits were built under. |
 | `local_bandits.global` / `.participant` | `object` \| `null` | Yes | Local copy, with `base_version` = the `version` it was downloaded as, and `precision`/`eta` after the phone's local updates. `participant` is `null` if the phone has no participant bandit. |
 
