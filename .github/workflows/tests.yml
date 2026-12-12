@@ -81,11 +81,18 @@ jobs:
 
   coverage-check:
     name: Coverage must not drop
-    if: github.event_name == 'pull_request'
+    # Run even when a job it needs failed, so the check shows as failed, not skipped.
+    if: always() && github.event_name == 'pull_request'
     needs: [ test, base-coverage ]
     runs-on: ubuntu-latest
 
     steps:
+      - name: Make sure both measurements finished
+        if: needs.test.result != 'success' || needs.base-coverage.result != 'success'
+        run: |
+          echo "::error::Coverage wasn't measured (tests: ${{ needs.test.result }}, base branch: ${{ needs.base-coverage.result }}). Fix or re-run those jobs."
+          exit 1
+
       - name: Compare with the base branch
         env:
           HEAD_COVERAGE: ${{ needs.test.outputs.coverage }}
