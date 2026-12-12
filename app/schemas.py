@@ -22,6 +22,10 @@ def _to_utc(dt):
 UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
 DeviceId = Annotated[str, Field(min_length=1, max_length=128)]
 
+# Integers SQLite can store (64-bit signed). Anything bigger would crash the insert with a 500.
+Int64 = Annotated[int, Field(ge=-2 ** 63, le=2 ** 63 - 1)]
+Count = Annotated[int, Field(ge=0, le=2 ** 63 - 1)]
+
 
 class _Base(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
@@ -38,28 +42,28 @@ ContextId = Annotated[str, Field(min_length=1, max_length=128)]
 
 class DecisionIn(_Base):
     context_id: ContextId
-    task_id: int
+    task_id: Int64
     device_id: DeviceId
     app_type: Annotated[str, Field(max_length=128)]  # unknown values encode as all zeros
-    continuous_duration: Annotated[int, Field(ge=0)]
+    continuous_duration: Count
     focused_task: bool
-    switch_count: Annotated[int, Field(ge=0)]
-    timestamp: Annotated[int, Field(ge=0)]          # epoch milliseconds
+    switch_count: Count
+    timestamp: Count                                # epoch milliseconds
 
 
 class RewardFields(_Base):
     """The reward observation, as in /reward and a /bandit/sync observation's `reward`."""
     screen_locked: bool
     app_closed: bool
-    time_to_close: int                              # seconds, 0-300; clamped when computing R
-    window_started_at: Annotated[int, Field(ge=0)]  # epoch milliseconds
+    time_to_close: Int64                            # seconds, 0-300; clamped when computing R
+    window_started_at: Count                        # epoch milliseconds
     window_recovered: bool
 
 
 class RewardIn(RewardFields):
     device_id: DeviceId
     context_id: ContextId
-    task_id: int
+    task_id: Int64
     notification_shown: bool | None                 # required, but may be null
 
 
@@ -72,33 +76,33 @@ class ObservationDecision(_Base):
     source: Literal["local", "backend"]
     notify: bool
     probability: Annotated[float, Field(ge=0, le=1)]
-    global_version: int | None
-    participant_version: int | None
-    policy_version: int | None
+    global_version: Int64 | None
+    participant_version: Int64 | None
+    policy_version: Int64 | None
     notification_shown: bool | None
 
 
 class ObservationIn(_Base):
     """One pending observation in a /bandit/sync request."""
     context_id: ContextId
-    task_id: int
+    task_id: Int64
     app_type: Annotated[str, Field(max_length=128)]
-    continuous_duration: Annotated[int, Field(ge=0)]
+    continuous_duration: Count
     focused_task: bool
-    switch_count: Annotated[int, Field(ge=0)]
-    timestamp: Annotated[int, Field(ge=0)]
+    switch_count: Count
+    timestamp: Count
     decision: ObservationDecision
     reward: RewardFields | None
 
 
 class LocalBanditIn(_Base):
-    base_version: int
+    base_version: Int64
     precision: list[list[float]]
     eta: list[float]
 
 
 class LocalBanditsIn(_Base):
-    policy_version: int
+    policy_version: Int64
     global_: LocalBanditIn | None = Field(alias="global")
     participant: LocalBanditIn | None
 
