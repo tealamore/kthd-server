@@ -143,6 +143,22 @@ class BanditApiTest(unittest.TestCase):
         conn.close()
         return rows
 
+    REWARD = {"screen_locked": True, "app_closed": True, "time_to_close": 45,
+              "notification_shown": True, "window_started_at": 1700000001200,
+              "window_recovered": False}
+
+    def reward(self, client, **overrides):
+        body = {"device_id": self.CONTEXT["device_id"], "context_id": self.CONTEXT["context_id"],
+                "task_id": self.CONTEXT["task_id"], **self.REWARD, **overrides}
+        return client.post("/reward", json=body)
+
+    def bandit(self, device_id=bandit_store.GLOBAL, policy=EXAMPLE):
+        conn = sqlite3.connect(self.path)
+        b = bandit_store.get_bandit(conn, policy, device_id)
+        conn.close()
+        return b
+
+
 class DecisionTest(BanditApiTest):
     def test_worked_example(self):
         c = self.app(global_=example_global(), participant=example_participant())
@@ -226,21 +242,6 @@ class DecisionTest(BanditApiTest):
 
 
 class RewardTest(BanditApiTest):
-    REWARD = {"screen_locked": True, "app_closed": True, "time_to_close": 45,
-              "notification_shown": True, "window_started_at": 1700000001200,
-              "window_recovered": False}
-
-    def reward(self, client, **overrides):
-        body = {"device_id": self.CONTEXT["device_id"], "context_id": self.CONTEXT["context_id"],
-                "task_id": self.CONTEXT["task_id"], **self.REWARD, **overrides}
-        return client.post("/reward", json=body)
-
-    def bandit(self, device_id=bandit_store.GLOBAL, policy=EXAMPLE):
-        conn = sqlite3.connect(self.path)
-        b = bandit_store.get_bandit(conn, policy, device_id)
-        conn.close()
-        return b
-
     def test_worked_example_update(self):
         c = self.app(global_=example_global())
         self.assertTrue(self.decide(c, draw=0.0).json["notify"])  # A = 1
