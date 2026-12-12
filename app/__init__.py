@@ -26,6 +26,9 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
     app.config["DATABASE_PATH"] = database_path or os.environ.get("DATABASE_PATH", "data/jitai.db")
     app.config["API_KEY"] = api_key if api_key is not None else os.environ.get("JITAI_API_KEY", "")
     app.config["ADMIN_KEY"] = admin_key if admin_key is not None else os.environ.get("ADMIN_KEY", "")
+    # Largest request body accepted; bigger ones get 413. A sync with thousands of
+    # observations is well under 1 MiB.
+    app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", 1024 * 1024))
 
     init_db(app.config["DATABASE_PATH"])
     app.config["POLICY"] = policy or bandit_store.configured_policy()
