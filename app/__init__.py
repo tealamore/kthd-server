@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from . import bandit, bandit_store
 from .bandit import Policy
 from .db import close_db, connect, get_db, init_db, now_utc, write_transaction
-from .schemas import ConsentIn, DecisionIn, DeleteParticipantIn, RewardIn
+from .schemas import BanditSyncIn, ConsentIn, DecisionIn, DeleteParticipantIn, RewardIn
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +26,9 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
     app.config["DATABASE_PATH"] = database_path or os.environ.get("DATABASE_PATH", "data/jitai.db")
     app.config["API_KEY"] = api_key if api_key is not None else os.environ.get("JITAI_API_KEY", "")
     app.config["ADMIN_KEY"] = admin_key if admin_key is not None else os.environ.get("ADMIN_KEY", "")
+    # Largest request body accepted; bigger ones get 413. A sync with thousands of
+    # observations is well under 1 MiB.
+    app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_CONTENT_LENGTH", 1024 * 1024))
 
     init_db(app.config["DATABASE_PATH"])
     app.config["POLICY"] = policy or bandit_store.configured_policy()
@@ -237,6 +240,76 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
                                (None if body.notification_shown is None else int(body.notification_shown),
                                 body.context_id))
         return jsonify({"success": True}), 200
+
+    @app.post("/bandit/sync")
+    def post_bandit_sync():
+        """Learn from the phone's pending observations, then return the current bandits.
+
+        De-duplicated by context_id (CONTRACT.md, /bandit/sync, Backend processing): each
+        context's reward is applied at most once, whichever endpoint delivers it.
+        """
+        body, err = parse(BanditSyncIn)
+        if err:
+            return err
+        db = get_db()
+        policy = app.config["POLICY"]
+        skipped = 0
+        with write_transaction(db):
+            for obs in body.observations:
+                row = db.execute("SELECT * FROM observations WHERE context_id = ?",
+                                 (obs.context_id,)).fetchone()
+                if row is not None and row["device_id"] != body.device_id:
+                    skipped += 1  # another device's context; never let one device change it
+                    continue
+                d = obs.decision
+                shown = None if d.notification_shown is None else int(d.notification_shown)
+                if row is None:
+                    db.execute(
+                        """INSERT INTO observations
+                           (context_id, device_id, task_id, timestamp, app_type, continuous_duration,
+                            focused_task, switch_count, source, notify, probability, policy_version,
+                            global_version, participant_version, backend_decision_delivered,
+                            notification_shown, decision_received_at, decision_endpoint)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '/bandit/sync')""",
+                        (obs.context_id, body.device_id, obs.task_id, obs.timestamp, obs.app_type,
+                         obs.continuous_duration, int(obs.focused_task), obs.switch_count, d.source,
+                         int(d.notify), d.probability, d.policy_version, d.global_version,
+                         d.participant_version, 1 if d.source == "backend" else None, shown,
+                         now_utc()),
+                    )
+                elif row["source"] == "backend" and d.source == "local":
+                    # The phone never saw our decision and decided itself; its decision stands.
+                    db.execute(
+                        """UPDATE observations SET source = 'local', notify = ?, probability = ?,
+                               policy_version = ?, global_version = ?, participant_version = ?,
+                               backend_decision_delivered = 0,
+                               notification_shown = COALESCE(notification_shown, ?),
+                               decision_received_at = ?, decision_endpoint = '/bandit/sync'
+                           WHERE context_id = ? AND reward_applied_at IS NULL""",
+                        (int(d.notify), d.probability, d.policy_version, d.global_version,
+                         d.participant_version, shown, now_utc(), obs.context_id),
+                    )
+                elif row["notification_shown"] is None and shown is not None:
+                    db.execute("UPDATE observations SET notification_shown = ? WHERE context_id = ?",
+                               (shown, obs.context_id))
+                if obs.reward is not None:
+                    row = db.execute("SELECT * FROM observations WHERE context_id = ?",
+                                     (obs.context_id,)).fetchone()
+                    if row["reward_applied_at"] is None:
+                        bandit_store.apply_reward(db, policy, row, obs.reward, "/bandit/sync")
+        if skipped:
+            log.warning("/bandit/sync from %s skipped %d observation(s) of another device",
+                        body.device_id, skipped)
+        global_ = bandit_store.get_bandit(db, policy, bandit_store.GLOBAL)
+        participant = bandit_store.get_bandit(db, policy, body.device_id)
+        return jsonify({
+            "policy": policy.wire(),
+            "global": {"version": global_.version, "precision": global_.precision,
+                       "eta": global_.eta},
+            "participant": None if participant is None else {
+                "version": participant.version, "precision": participant.precision,
+                "eta": participant.eta},
+        }), 200
 
     def stored_decision(db, context_id: str):
         row = db.execute(

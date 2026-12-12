@@ -1,8 +1,12 @@
 # KTHD backend
 
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
-calls are specified in [CONTRACT.md](CONTRACT.md). Everything except
-`POST /bandit/sync` is built.
+calls are specified in [CONTRACT.md](CONTRACT.md). All of them are built.
+
+## Request size
+
+Request bodies over 1 MiB get `413` (change with `MAX_CONTENT_LENGTH`, in
+bytes). This keeps one bad client from filling the disk through `/error`.
 
 ## Run locally
 
@@ -112,6 +116,16 @@ once, whichever request delivers it; a repeat gets `200` and changes nothing.
 An unknown `context_id`, or one from another device, gets `404`. The update
 runs under SQLite's write lock (`write_transaction` in `app/db.py`), so
 concurrent rewards can't overwrite each other's changes to the global bandit.
+
+### `POST /bandit/sync`
+Takes the phone's pending observations, stores any context the server hasn't
+seen, and applies each reward to the global and participant bandits at most
+once per `context_id` (the same guard `/reward` uses). If the phone reports
+its own decision for a context the server decided, the phone's decision
+replaces it and the server's is marked as not delivered. Observations whose
+`context_id` belongs to another device are skipped. Returns the policy and the
+current global and participant bandits. `local_bandits` is accepted but not
+checked yet.
 
 ### `POST /consent`
 Saves the consent in `consent_records` with the server's `received_at`.

@@ -5,7 +5,7 @@ number for a timestamp) are rejected rather than converted. Unknown extra
 fields are ignored, so a newer app version doesn't get its requests dropped.
 """
 from datetime import timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -56,3 +56,45 @@ class RewardIn(RewardFields):
 
 class DeleteParticipantIn(_Base):
     device_id: DeviceId
+
+
+class ObservationDecision(_Base):
+    """A /bandit/sync observation's `decision`."""
+    source: Literal["local", "backend"]
+    notify: bool
+    probability: Annotated[float, Field(ge=0, le=1)]
+    global_version: int | None
+    participant_version: int | None
+    policy_version: int | None
+    notification_shown: bool | None
+
+
+class ObservationIn(_Base):
+    """One pending observation in a /bandit/sync request."""
+    context_id: ContextId
+    task_id: int
+    app_type: Annotated[str, Field(max_length=128)]
+    continuous_duration: Annotated[int, Field(ge=0)]
+    focused_task: bool
+    switch_count: Annotated[int, Field(ge=0)]
+    timestamp: Annotated[int, Field(ge=0)]
+    decision: ObservationDecision
+    reward: RewardFields | None
+
+
+class LocalBanditIn(_Base):
+    base_version: int
+    precision: list[list[float]]
+    eta: list[float]
+
+
+class LocalBanditsIn(_Base):
+    policy_version: int
+    global_: LocalBanditIn | None = Field(alias="global")
+    participant: LocalBanditIn | None
+
+
+class BanditSyncIn(_Base):
+    device_id: DeviceId
+    observations: Annotated[list[ObservationIn], Field(max_length=5000)]
+    local_bandits: LocalBanditsIn | None
