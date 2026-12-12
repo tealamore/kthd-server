@@ -180,6 +180,31 @@ Rebuilding the bandits after a policy change isn't implemented yet (it comes
 with `/bandit/sync`), so for now the server also refuses to start if bandits
 from an older version exist.
 
+## Deploying to Fly.io
+
+`fly.toml` has the settings. You need the `fly` command line tool and a
+Fly.io account.
+
+1. **Make two secret keys**, running this twice:
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+   The first is the API key, which goes in the phone app. The second is the
+   admin key, which only you keep.
+2. **Create the app** from this folder without deploying yet:
+   `fly launch --no-deploy --copy-config`. Pick an app name; it replaces
+   `app` in `fly.toml`.
+3. **Create the volume** for the database, in the same region as the app:
+   `fly volumes create kthd_data --region iad --size 1`.
+4. **Set the keys** (they're stored encrypted by Fly, not in the repo):
+   `fly secrets set JITAI_API_KEY=... ADMIN_KEY=...`.
+5. **Deploy:** `fly deploy`. Keep it at one machine (`fly scale count 1`),
+   because the SQLite volume can only be attached to one.
+6. **Check:** `https://YOUR-APP.fly.dev/health` should show
+   `{"status": "ok"}`. `fly logs` shows errors.
+
+Build the phone app with `kthd.apiBaseUrl=https://YOUR-APP.fly.dev/` and
+`kthd.apiKey` set to the API key. Download backups with `/admin/backup` as
+below, using the `fly.dev` address.
+
 ## Deploying to PythonAnywhere
 
 Below, replace `YOURNAME` with your PythonAnywhere username.
