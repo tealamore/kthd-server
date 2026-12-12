@@ -24,8 +24,11 @@ class ConsentIn(_Base):
     consent_time_utc: UtcDatetime
 
 
+ContextId = Annotated[str, Field(min_length=1, max_length=128)]
+
+
 class DecisionIn(_Base):
-    context_id: Annotated[str, Field(min_length=1, max_length=128)]
+    context_id: ContextId
     task_id: int
     device_id: DeviceId
     app_type: Annotated[str, Field(max_length=128)]  # unknown values encode as all zeros
@@ -33,3 +36,19 @@ class DecisionIn(_Base):
     focused_task: bool
     switch_count: Annotated[int, Field(ge=0)]
     timestamp: Annotated[int, Field(ge=0)]          # epoch milliseconds
+
+
+class RewardFields(_Base):
+    """The reward observation, as in /reward and a /bandit/sync observation's `reward`."""
+    screen_locked: bool
+    app_closed: bool
+    time_to_close: int                              # seconds, 0-300; clamped when computing R
+    window_started_at: Annotated[int, Field(ge=0)]  # epoch milliseconds
+    window_recovered: bool
+
+
+class RewardIn(RewardFields):
+    device_id: DeviceId
+    context_id: ContextId
+    task_id: int
+    notification_shown: bool | None                 # required, but may be null

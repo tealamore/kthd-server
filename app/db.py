@@ -1,6 +1,7 @@
 """SQLite storage. One connection per request; schema is created on startup."""
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from flask import g, current_app
@@ -137,3 +138,24 @@ def init_db(path: str):
 def now_utc() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+
+
+@contextmanager
+def write_transaction(conn: sqlite3.Connection):
+    """Run a block as one transaction that holds the database's write lock from the start.
+
+    SQLite has no row locks, so BEGIN IMMEDIATE stands in for SELECT ... FOR UPDATE:
+    no other request can write until this one commits, so reads inside the block
+    can't go stale before the writes that depend on them. Commits on success,
+    rolls back on any exception.
+    """
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    else:
+        conn.commit()
