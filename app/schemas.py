@@ -109,5 +109,9 @@ class LocalBanditsIn(_Base):
 
 class BanditSyncIn(_Base):
     device_id: DeviceId
-    observations: Annotated[list[ObservationIn], Field(max_length=5000)]
+    # At most 2,000 per request (study design decision, December 2026). A 2-week study produces
+    # at most about 4,000 observations per phone, and 2,000 typical ones are about 940 KB, under
+    # the 1 MiB request limit, so a sync never gets 413. The phone sends a bigger backlog in
+    # batches of the 2,000 oldest. See CONTRACT.md, *Sync Bandits*.
+    observations: Annotated[list[ObservationIn], Field(max_length=2000)]
     local_bandits: LocalBanditsIn | None
