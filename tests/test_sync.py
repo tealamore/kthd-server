@@ -3,7 +3,7 @@ import unittest
 
 from app.bandit import encode, features, prior, reward_value
 
-from tests.test_bandit import EXAMPLE, BanditApiTest, example_global, example_participant
+from test_bandit import EXAMPLE, BanditApiTest, example_global, example_participant
 
 
 class SyncTest(BanditApiTest):
