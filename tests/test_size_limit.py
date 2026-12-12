@@ -1,7 +1,7 @@
 """Request bodies over MAX_CONTENT_LENGTH are rejected."""
 import unittest
 
-from tests.test_bandit import BanditApiTest
+from test_bandit import BanditApiTest
 
 
 class SizeLimitTest(BanditApiTest):
