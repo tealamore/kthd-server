@@ -15,6 +15,7 @@ All HTTP requests sent by the mobile app automatically include the following HTT
 | `Content-Type` | `string` | `application/json` | Standard JSON payload format |
 | `X-Device-ID` | `string` | `8f3a21b4c5e67890` | Participant's unique 64-bit Android ID |
 | `Idempotency-Key` | `string` | `3f1c9a7e-2b4d-4e8a-9c6f-0d5b7a1e2f34` | UUID generated once per request and reused on every retry of that request. See *Delivery & Retry Semantics*. |
+| `X-API-Key` | `string` | `k3J9...` | Shared secret built into the app. When the backend has a key configured (`JITAI_API_KEY`), every endpoint except `/health` requires it, and a missing or wrong key gets `401 Unauthorized`. |
 
 ---
 
@@ -58,6 +59,7 @@ The app persists every queued request in a local queue before sending it, so req
 * **Order**: requests are sent strictly in the order they were created. A request is never sent before an older one (e.g. a new `/consent` is never sent before a pending `/participant/delete`).
 * **Retried**: network failures, timeouts, `5xx`, `408` and `429`. Retried with exponential backoff, in the background, until accepted. While the oldest request is being retried, newer requests wait behind it.
 * **Not retried**: any other non-`2xx` response (e.g. `400`). The request is dropped and reported to `/error`.
+  A `401` (missing or wrong `X-API-Key`) is dropped too. Its report to `/error` is also rejected with `401`, so a bad key only shows up in the server's logs.
 * **Deletion first**: a participant data deletion wipes every request still queued on the device, so `/participant/delete` is sent immediately and is never held up by older requests that are failing.
 * **Duplicates**: the app never sends a request again once it has received a `2xx` for it. A request whose response was lost (e.g. a timeout after the server processed it) is retried with the **same** `Idempotency-Key` and the **same** body. The backend should store processed keys and, when a key is seen again, return the original response (`2xx`) without processing the request a second time. Different requests never share a key.
 
