@@ -1,4 +1,5 @@
 """Bandit math and POST /decision, checked against CONTRACT.md's worked example."""
+import json
 import os
 import random
 import sqlite3
@@ -400,6 +401,57 @@ class DeleteParticipantTest(BanditApiTest):
         # The global bandit keeps what it learned.
         self.assertEqual(self.bandit().version, global_before.version)
         self.assertEqual(self.bandit().eta, global_before.eta)
+
+    def error_bodies(self):
+        conn = sqlite3.connect(self.path)
+        rows = [r[0] for r in conn.execute("SELECT body FROM error_reports ORDER BY id")]
+        conn.close()
+        return rows
+
+    def send_error(self, c, key, **kwargs):
+        r = c.post("/error", headers={"Idempotency-Key": key}, **kwargs)
+        self.assertEqual(r.status_code, 200)
+
+    def test_deletes_only_this_devices_error_reports(self):
+        c = self.app()
+        other = "0000aaaa1111bbbb"
+        # Each kind of report that names this device, and two that don't.
+        self.send_error(c, "top", json={"device_id": self.DEVICE, "request_type": "REWARD"})
+        self.send_error(c, "nested", json={"device_id": "unknown", "request_type": "CONSENT",
+                                           "request_body": json.dumps({"device_id": self.DEVICE})})
+        self.send_error(c, "text", data=f"crash while sending for {self.DEVICE}")
+        self.send_error(c, "other-json", json={"device_id": other, "request_type": "REWARD"})
+        self.send_error(c, "other-text", data=f"crash while sending for {other}")
+
+        self.delete(c, key="del-1")
+        bodies = self.error_bodies()
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(json.loads(bodies[0]), {"device_id": other, "request_type": "REWARD"})
+        self.assertEqual(bodies[1], f"crash while sending for {other}")
+
+    def test_short_device_id_only_matches_its_own_field(self):
+        # A short ID could appear inside unrelated text, so only an exact device_id field counts.
+        c = self.app()
+        self.send_error(c, "mine", json={"device_id": "abc", "request_type": "REWARD"})
+        self.send_error(c, "longer-id", json={"device_id": "abcdef12", "request_type": "REWARD"})
+        self.send_error(c, "text", data="stack trace: abc at line 4")
+
+        self.delete(c, device_id="abc", key="del-1")
+        bodies = self.error_bodies()
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(json.loads(bodies[0])["device_id"], "abcdef12")
+        self.assertEqual(bodies[1], "stack trace: abc at line 4")
+
+    def test_delete_is_saved_after_restart(self):
+        # The delete is committed: a fresh app on the same database file sees nothing left.
+        c = self.app()
+        self.populate(c, self.DEVICE)
+        self.delete(c, key="del-1")
+        fresh = create_app(database_path=self.path, api_key="", policy=EXAMPLE).test_client()
+        for table in ("consent_records", "observations", "bandits"):
+            self.assertEqual(self.count(table, self.DEVICE), 0, table)
+        r = self.decide(fresh, context_id="after-restart")
+        self.assertIsNone(r.json["participant_version"])  # no participant bandit to load
 
     def test_device_with_no_data(self):
         r = self.delete(self.app(), device_id="never-seen-device")
