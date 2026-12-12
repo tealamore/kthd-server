@@ -3,6 +3,11 @@
 Small Flask + SQLite API for the KTHD Android app. The endpoints the app
 calls are specified in [CONTRACT.md](CONTRACT.md). All of them are built.
 
+## Request size
+
+Request bodies over 1 MiB get `413` (change with `MAX_CONTENT_LENGTH`, in
+bytes). This keeps one bad client from filling the disk through `/error`.
+
 ## Run locally
 
 ```bash
