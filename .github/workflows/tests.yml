@@ -1,0 +1,116 @@
+name: Tests
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+env:
+  PYTHON_VERSION: "3.13"
+  COVERAGE_VERSION: "7.18.0"
+
+jobs:
+  test:
+    name: Run tests with coverage
+    runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.coverage.outputs.total }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt "coverage==${COVERAGE_VERSION}"
+
+      - name: Run tests
+        run: python -m coverage run --source=app -m unittest discover tests -v
+
+      - name: Report coverage
+        id: coverage
+        if: always()
+        run: |
+          python -m coverage report --show-missing
+          python -m coverage html
+          total=$(python -m coverage report --format=total --precision=2)
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          echo "### Line coverage of app/: ${total}%" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: htmlcov/
+
+  base-coverage:
+    name: Measure coverage of the base branch
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.coverage.outputs.total }}
+
+    steps:
+      - name: Checkout the base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt "coverage==${COVERAGE_VERSION}"
+
+      # Only the number matters here, so a failing test on the base branch doesn't stop it.
+      - name: Measure coverage
+        id: coverage
+        run: |
+          python -m coverage run --source=app -m unittest discover tests || true
+          total=$(python -m coverage report --format=total --precision=2)
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+
+  coverage-check:
+    name: Coverage must not drop
+    # Run even when a job it needs failed, so the check shows as failed, not skipped.
+    if: always() && github.event_name == 'pull_request'
+    needs: [ test, base-coverage ]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Make sure both measurements finished
+        if: needs.test.result != 'success' || needs.base-coverage.result != 'success'
+        run: |
+          echo "::error::Coverage wasn't measured (tests: ${{ needs.test.result }}, base branch: ${{ needs.base-coverage.result }}). Fix or re-run those jobs."
+          exit 1
+
+      - name: Compare with the base branch
+        env:
+          HEAD_COVERAGE: ${{ needs.test.outputs.coverage }}
+          BASE_COVERAGE: ${{ needs.base-coverage.outputs.coverage }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          head = float(os.environ["HEAD_COVERAGE"])
+          base = float(os.environ["BASE_COVERAGE"])
+          ref = os.environ["BASE_REF"]
+          change = round(head - base, 2)
+          line = f"Line coverage: {head:.2f}% here, {base:.2f}% on {ref} ({change:+.2f} points)"
+          print(line)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### {line}\n")
+          if change < 0:
+              print(f"::error::Coverage dropped from {base:.2f}% to {head:.2f}%. "
+                    "Add tests for the new or changed code.")
+              sys.exit(1)
+          PY
