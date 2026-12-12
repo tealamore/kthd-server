@@ -57,6 +57,18 @@ class Policy:
             "prior_precision": self.prior_precision,
         }
 
+    def wire(self) -> dict:
+        """The `policy` object of a /bandit/sync response (the phone never gets the prior)."""
+        return {
+            "policy_version": self.version,
+            "alpha": self.alpha,
+            "min_probability": self.min_probability,
+            "max_probability": self.max_probability,
+            "noise_variance": self.noise_variance,
+            "features": {"app_types": list(self.app_types)},
+            "reward": dict(self.reward_weights),
+        }
+
 
 @dataclass
 class Bandit:
