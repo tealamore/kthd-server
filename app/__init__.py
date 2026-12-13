@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from . import bandit, bandit_store
 from .bandit import Policy
 from .db import close_db, connect, get_db, init_db, now_utc, write_transaction
-from .schemas import BanditSyncIn, ConsentIn, DecisionIn, DeleteParticipantIn, RewardIn
+from .schemas import BanditSyncIn, ConsentIn, DecisionIn, DeleteParticipantIn, RewardIn, TaskIn
 
 log = logging.getLogger(__name__)
 
@@ -326,6 +326,25 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
             "policy_version": row["policy_version"],
         }), 200
 
+    @app.post("/task")
+    @idempotent
+    def post_task():
+        """Record a completed task. A repeat of the same task (device, task_id, start) is ignored."""
+        body, err = parse(TaskIn)
+        if err:
+            return err
+        db = get_db()
+        db.execute(
+            """INSERT OR IGNORE INTO tasks (device_id, task_id, task_name, focused_task, started_at,
+                                            completed_at, duration_sec, app_category_seconds,
+                                            received_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (body.device_id, body.task_id, body.task_name, int(body.focused_task), body.started_at, body.completed_at,
+             (body.completed_at - body.started_at) // 1000,
+             json.dumps(body.app_category_seconds, sort_keys=True), now_utc()),
+        )
+        return jsonify({"success": True}), 200
+
     @app.post("/participant/delete")
     @idempotent
     def post_participant_delete():
@@ -344,6 +363,8 @@ def create_app(database_path: str | None = None, api_key: str | None = None,
                 "DELETE FROM consent_records WHERE device_id = ?", (device_id,)).rowcount,
             "observations": db.execute(
                 "DELETE FROM observations WHERE device_id = ?", (device_id,)).rowcount,
+            "tasks": db.execute(
+                "DELETE FROM tasks WHERE device_id = ?", (device_id,)).rowcount,
             "bandits": db.execute(
                 "DELETE FROM bandits WHERE device_id = ?", (device_id,)).rowcount
             if device_id != bandit_store.GLOBAL else 0,

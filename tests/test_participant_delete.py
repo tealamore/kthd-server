@@ -21,7 +21,7 @@ class DeleteParticipantTest(BanditApiTest):
         return n
 
     def populate(self, c, device_id):
-        """Give a device data in every table: consent, two observations, a bandit, error reports."""
+        """Give a device data in every table: consent, two observations, a task, a bandit, error reports."""
         c.post("/consent", json={"device_id": device_id, "consented": True,
                                  "consent_time_utc": "2026-10-21T12:00:00Z"})
         c.post("/consent", json={"device_id": device_id, "consented": True,  # repeat -> server report
@@ -29,6 +29,10 @@ class DeleteParticipantTest(BanditApiTest):
         for n in range(2):
             self.decide(c, draw=0.0, context_id=f"{device_id}-ctx{n}", device_id=device_id)
             self.reward(c, context_id=f"{device_id}-ctx{n}", device_id=device_id)
+        c.post("/task", json={"device_id": device_id, "task_id": 1, "task_name": "Essay",
+                              "focused_task": True,
+                              "started_at": 1700000000000, "completed_at": 1700000600000,
+                              "app_category_seconds": {"SOCIAL": 300}})
         c.post("/error", json={"device_id": device_id, "request_type": "REWARD",
                                "request_body": "{}"}, headers={"Idempotency-Key": f"{device_id}-e1"})
         c.post("/error", data=f"not json, mentions {device_id}",
@@ -48,7 +52,7 @@ class DeleteParticipantTest(BanditApiTest):
 
         r = self.delete(c, key="del-1")
         self.assertEqual((r.status_code, r.json), (200, {"success": True}))
-        for table in ("consent_records", "observations", "bandits"):
+        for table in ("consent_records", "observations", "tasks", "bandits"):
             self.assertEqual(self.count(table, self.DEVICE), 0, table)
             self.assertGreater(self.count(table, other), 0, table)
         self.assertEqual(self.count("error_reports"), 3)  # only the other device's are left
@@ -102,7 +106,7 @@ class DeleteParticipantTest(BanditApiTest):
         self.populate(c, self.DEVICE)
         self.delete(c, key="del-1")
         fresh = create_app(database_path=self.path, api_key="", policy=EXAMPLE).test_client()
-        for table in ("consent_records", "observations", "bandits"):
+        for table in ("consent_records", "observations", "tasks", "bandits"):
             self.assertEqual(self.count(table, self.DEVICE), 0, table)
         r = self.decide(fresh, context_id="after-restart")
         self.assertIsNone(r.json["participant_version"])  # no participant bandit to load

@@ -85,6 +85,23 @@ CREATE TABLE IF NOT EXISTS observations (
 );
 CREATE INDEX IF NOT EXISTS idx_observations_device ON observations(device_id);
 
+-- POST /task: one row per completed task (CONTRACT.md, *Record a Completed Task*).
+CREATE TABLE IF NOT EXISTS tasks (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id            TEXT NOT NULL,
+    task_id              INTEGER NOT NULL,   -- the task's number on the phone
+    task_name            TEXT NOT NULL,      -- as the participant typed it
+    focused_task         INTEGER NOT NULL,   -- 1/0
+    started_at           INTEGER NOT NULL,   -- epoch ms, from the phone
+    completed_at         INTEGER NOT NULL,   -- epoch ms, from the phone
+    duration_sec         INTEGER NOT NULL,   -- (completed_at - started_at) / 1000, rounded down
+    app_category_seconds TEXT NOT NULL,      -- JSON object: category name -> seconds in front
+    received_at          TEXT NOT NULL       -- server time (UTC)
+);
+-- task_id restarts at 1 if the app is reinstalled, so a task is identified by its start too.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_device_task
+    ON tasks(device_id, task_id, started_at);
+
 -- POST /error reports from the app, stored exactly as received (no validation),
 -- plus server-side reports (JSON with "source": "server").
 CREATE TABLE IF NOT EXISTS error_reports (

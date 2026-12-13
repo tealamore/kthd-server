@@ -7,7 +7,7 @@ fields are ignored, so a newer app version doesn't get its requests dropped.
 from datetime import timezone
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 def _to_utc(dt):
@@ -115,3 +115,25 @@ class BanditSyncIn(_Base):
     # batches of the 2,000 oldest. See CONTRACT.md, *Sync Bandits*.
     observations: Annotated[list[ObservationIn], Field(max_length=2000)]
     local_bandits: LocalBanditsIn | None
+
+
+AppCategory = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class TaskIn(_Base):
+    """Body of POST /task: one completed task."""
+    device_id: DeviceId
+    task_id: Int64
+    task_name: Annotated[str, Field(max_length=500)]  # free text, as the participant typed it
+    focused_task: bool
+    started_at: Count                               # epoch milliseconds
+    completed_at: Count                             # epoch milliseconds
+    # Seconds each app category was in front during the task (KTHD and the home screen left out).
+    # Android has about ten categories; 64 leaves room for new ones.
+    app_category_seconds: Annotated[dict[AppCategory, Count], Field(max_length=64)]
+
+    @model_validator(mode="after")
+    def _ends_after_start(self):
+        if self.completed_at < self.started_at:
+            raise ValueError("completed_at is before started_at")
+        return self
