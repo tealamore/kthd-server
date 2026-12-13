@@ -229,7 +229,7 @@ Notes for analysis:
 
 ### 1. Request a Decision
 
-Sent when a participant reaches the continuous app usage threshold (60 s) in another app during an active task. Sent directly with a 3 s timeout and never retried. The backend logs the context, makes the decision with the policy above, and returns it.
+Sent when a participant reaches the continuous app usage threshold (5 minutes of one app other than KTHD, with interruptions of up to 10 s allowed; an interruption is timed from leaving the app to coming back, however many other apps it passes through) during an active task. If the participant stays in that same run, it is sent again 5 minutes after the previous decision's 5-minute reward window closes, so at about 5, 15, 25 minutes and so on of one app; reward windows never overlap, and `continuous_duration` gives the run's length so far. A run that ends (a break longer than 10 s) starts the count again from zero. Sent directly with a 3 s timeout and never retried. The backend logs the context, makes the decision with the policy above, and returns it.
 
 * **HTTP Verb**: `POST`
 * **Path**: `/decision`
