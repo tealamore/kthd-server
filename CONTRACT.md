@@ -29,6 +29,7 @@ All HTTP requests sent by the mobile app automatically include the following HTT
 | `/consent` | `POST` | Record participant informed consent agreement | Queued | `ConsentPayload` | `ConsentResponse` |
 | `/participant/delete` | `POST` | Request deletion of all backend data for a participant ID | Queued | `DeleteParticipantPayload` | `DeleteParticipantResponse` |
 | `/error` | `POST` | Report a non-2xx response the app received, so developers can be alerted | Queued | `ErrorReportPayload` | `ErrorReportResponse` |
+| `/task` | `POST` | Record a task the participant completed | Queued | `TaskPayload` | `TaskResponse` |
 
 `POST /context` is no longer used. `POST /decision` replaces it.
 
@@ -52,7 +53,7 @@ After every successful `/decision` or `/reward`, the phone sends `/bandit/sync`.
 
 Direct requests are not ordered behind queued ones, so a `/decision` or `/bandit/sync` can reach the backend before a queued `/consent` from the same device. The phone only makes decisions after the participant has consented locally.
 
-### Queued requests (`/consent`, `/participant/delete`, `/error`)
+### Queued requests (`/consent`, `/participant/delete`, `/error`, `/task`)
 
 The app persists every queued request in a local queue before sending it, so requests survive being offline and the app being closed.
 
@@ -222,6 +223,10 @@ Notes for analysis:
 * **`window_recovered: true`** means part of the reward window was reconstructed from usage history rather than watched live. Such rewards are slightly coarser (see *Phone-side bookkeeping*); consider a sensitivity analysis with and without them.
 * **`reward: null`** means no reward is available for the context. The current app always reconstructs one, so this should not normally occur.
 * A participant data deletion removes that participant's rows from the log.
+
+### Tasks
+
+Alongside the log of contexts, the backend keeps one row per completed task, from `/task`: `device_id`, `task_id`, `task_name` (as the participant typed it), `focused_task`, `started_at`, `completed_at`, `duration_sec` and `app_category_seconds`. A task's contexts in the log share its `task_id`. A task the participant never completes (for example, the app is uninstalled while it is active) has no row. A participant data deletion removes their tasks too.
 
 ---
 
@@ -569,7 +574,7 @@ Triggered when the participant accepts the Informed Consent agreement upon first
 
 Triggered when the participant confirms data deletion from the Settings screen. At the same time the app withdraws consent, stops data collection, cancels any requests still queued, and erases study data on the device, **including its local copies of the bandits and its pending observations**. No further data is sent for this device until a new `/consent` (which is always sent after the deletion request).
 
-The backend deletes the participant's bandit along with the rest of their data. Rewards already applied to the global bandit stay in it.
+The backend deletes the participant's bandit and tasks along with the rest of their data. Rewards already applied to the global bandit stay in it.
 
 * **HTTP Verb**: `POST`
 * **Path**: `/participant/delete`
@@ -637,7 +642,7 @@ Network failures and timeouts have no response and are not reported. Failures of
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `device_id` | `string` | Yes | Unique Participant Android ID |
-| `request_type` | `string` | Yes | One of `DECISION`, `REWARD`, `BANDIT_SYNC`, `CONSENT`, `DELETE_PARTICIPANT` |
+| `request_type` | `string` | Yes | One of `DECISION`, `REWARD`, `BANDIT_SYNC`, `CONSENT`, `DELETE_PARTICIPANT`, `TASK` |
 | `endpoint` | `string` | Yes | HTTP verb and path of the failed request, e.g. `POST /reward` |
 | `idempotency_key` | `string` | Yes | `Idempotency-Key` of the failed request (the error report itself is sent with its own key) |
 | `http_status` | `integer` | No | HTTP status code received (`null` if the failure was not an HTTP response, e.g. an unparseable body) |
@@ -661,4 +666,57 @@ Network failures and timeouts have no response and are not reported. Failures of
 | :--- | :--- | :--- |
 | `200 OK` | Success | Error report recorded. |
 | `400 Bad Request` | Client Error | Malformed error report (dropped by the app, not retried). |
+| `500 Internal Server Error` | Server Error | Backend failure; the app retries. |
+
+---
+
+### 7. Record a Completed Task
+
+Sent when the participant completes a task. Queued and retried like `/consent` (see *Delivery & Retry Semantics*), so a task completed offline is sent once the phone is back online. The backend stores one row per task (see *Study Log*, *Tasks*). The same task sent again under a new `Idempotency-Key` (same `device_id`, `task_id` and `started_at`) is accepted and not stored twice. `task_id` restarts from 1 if the app is reinstalled, which is why `started_at` is part of a task's identity.
+
+* **HTTP Verb**: `POST`
+* **Path**: `/task`
+
+#### Request Body (`application/json`)
+```json
+{
+  "device_id": "8f3a21b4c5e67890",
+  "task_id": 101,
+  "task_name": "Write chapter 2",
+  "focused_task": true,
+  "started_at": 1700000000000,
+  "completed_at": 1700001800500,
+  "app_category_seconds": {
+    "PRODUCTIVITY": 1260,
+    "SOCIAL": 300,
+    "UNDEFINED": 45
+  }
+}
+```
+
+#### Request Schema
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `device_id` | `string` | Yes | Unique Participant Android ID |
+| `task_id` | `number` (Long) | Yes | Identifier of the task on the device; the same `task_id` its contexts carry |
+| `task_name` | `string` | Yes | The task's name as the participant typed it, at most 500 characters (the app cuts longer names) |
+| `focused_task` | `boolean` | Yes | Whether the participant marked the task as a focused task |
+| `started_at` | `number` (Long) | Yes | Epoch milliseconds when the task was started |
+| `completed_at` | `number` (Long) | Yes | Epoch milliseconds when the task was completed. Not before `started_at` |
+| `app_category_seconds` | `object` | Yes | Seconds each app category was in the foreground during the task, from Android's usage history between `started_at` and `completed_at`. Keys are the category names used for `app_type` (see *Context features*); values are whole seconds. KTHD itself and the home screen are left out, and so are categories with no time. At most 64 keys. May be empty |
+
+The backend stores `duration_sec = (completed_at − started_at) / 1000`, rounded down.
+
+#### Response Body (`200 OK`)
+```json
+{
+  "success": true
+}
+```
+
+#### HTTP Status Codes
+| Code | Reason | Description |
+| :--- | :--- | :--- |
+| `200 OK` | Success | Task recorded, or already recorded. |
+| `400 Bad Request` | Client Error | Missing fields, wrong types, `completed_at` before `started_at`, a name over 500 characters, or more than 64 categories. Dropped by the app and reported to `/error`. |
 | `500 Internal Server Error` | Server Error | Backend failure; the app retries. |

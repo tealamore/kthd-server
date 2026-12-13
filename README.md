@@ -134,9 +134,16 @@ get `400` and nothing is saved. If the device has already consented, the new
 consent isn't saved: it's logged to `error_reports` (with `"source": "server"`)
 and still gets `200`.
 
+### `POST /task`
+Saves a completed task in `tasks`: its name as typed, whether it was a focused
+task, its start and end, `duration_sec`, and the seconds spent in each app
+category (stored as JSON). The same task (device, `task_id` and `started_at`)
+is saved once, whatever key it comes with. A task that ends before it starts,
+a name over 500 characters, or more than 64 categories get `400`.
+
 ### `POST /participant/delete`
 Deletes everything stored for the device in one transaction: consent records,
-observations, the participant's bandit, and error reports whose `device_id`
+observations, tasks, the participant's bandit, and error reports whose `device_id`
 is that device (or that mention the ID anywhere, for bodies that aren't valid
 JSON). Rewards already applied to the global bandit stay in it. Returns `200`
 even if there was nothing to delete. A later `/consent` starts fresh.
